@@ -1,0 +1,54 @@
+name: Pantau MYA Voice
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+    inputs:
+      test:
+        description: "Kirim pesan uji ke Telegram"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  actions: write
+
+concurrency:
+  group: monitor
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/cache/restore@v4
+        with:
+          path: .monitor-state.json
+          key: monitor-state-${{ github.run_id }}
+          restore-keys: monitor-state-
+
+      - name: Cek kesehatan dan kirim notifikasi
+        run: python3 monitor.py
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          SEND_TEST: ${{ inputs.test && 'true' || 'false' }}
+
+      - uses: actions/cache/save@v4
+        if: always()
+        with:
+          path: .monitor-state.json
+          key: monitor-state-${{ github.run_id }}
+
+      # Keeps the cache list small: only the newest few state snapshots are needed.
+      - name: Hapus cache status lama
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh cache list --repo "$GITHUB_REPOSITORY" --key monitor-state- --sort created_at --order desc --limit 100 --json id -q '.[5:][].id' |
+            xargs -r -n1 gh cache delete --repo "$GITHUB_REPOSITORY" || true
